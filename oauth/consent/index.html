@@ -6,8 +6,9 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f3f6f5;color:#182d29;font:16px/1.55 system-ui,sans-serif;min-height:100vh;display:grid;place-items:center;padding:24px}main{width:min(100%,480px);background:white;border:1px solid #dce5e1;border-radius:20px;padding:28px;box-shadow:0 12px 48px #18332a0b}h1{font-size:27px;line-height:1.2;margin:12px 0}h2{font-size:19px}p{margin:10px 0;color:#465c55}small{color:#50635c}label{display:block;font-weight:600;margin:16px 0 6px}input{width:100%;padding:12px;border:1px solid #aebdb7;border-radius:9px;font:inherit}button{border:1px solid #0d6756;border-radius:9px;background:#0d6756;color:white;font:inherit;font-weight:600;padding:12px 16px;cursor:pointer;width:100%;margin-top:12px}button.secondary{background:white;color:#0d6756}button:disabled{opacity:.5;cursor:wait}button:focus-visible,input:focus-visible{outline:3px solid #54aa91;outline-offset:2px}[hidden]{display:none!important}.tag{font-size:12px;letter-spacing:.1em;font-weight:700;color:#0d6756}.status{border-radius:10px;background:#edf5f2;padding:12px;margin:16px 0;overflow-wrap:anywhere}.status:empty{display:none}dl{background:#f6f8f7;padding:12px;border-radius:10px}dt{font-weight:700}dd{margin:0 0 10px;overflow-wrap:anywhere}footer{margin-top:22px;border-top:1px solid #e0e7e3;padding-top:12px;font-size:13px;color:#50635c}
 </style></head><body><main>
-<div class="tag">RESEARCH CLASS / SANDBOX</div><h1>Research Learning Assistant</h1><p>Masuk dengan email dan password khusus akun pengujian yang telah dibuat oleh pengelola.</p>
+<div class="tag">RESEARCH CLASS / SANDBOX</div><h1>Research Learning Assistant</h1><p>Masuk dengan akun Google pengujian atau akun sandbox yang telah dibuat oleh pengelola.</p>
 <div id="status" class="status" role="status" aria-live="polite">Memuat konfigurasi…</div>
+<button id="googleLogin" class="secondary" hidden>Masuk dengan Google</button>
 <form id="emailForm" hidden><label for="email">Email akun uji</label><input id="email" type="email" required autocomplete="username" maxlength="254"><label for="password">Password akun uji</label><input id="password" type="password" required autocomplete="current-password" maxlength="256"><button type="submit">Masuk</button></form>
 <section id="consent" hidden><h2>Persetujuan akses</h2><p>Periksa aplikasi dan tujuan sebelum melanjutkan.</p><dl><dt>Aplikasi</dt><dd id="client"></dd><dt>Alamat pengalihan</dt><dd id="redirect"></dd><dt>Scope diminta</dt><dd id="scope"></dd></dl><button id="approve">Izinkan</button><button id="deny" class="secondary">Tolak</button></section>
 <button id="logout" hidden class="secondary">Keluar</button>
@@ -20,19 +21,66 @@
 const el=id=>document.getElementById(id);
 const message=t=>{el('status').textContent=t};
 const show=(id,value)=>{el(id).hidden=!value};
-const authorizationId=new URLSearchParams(location.search).get('authorization_id');
+const incoming=new URL(location.href);
+let authorizationId=incoming.searchParams.get('authorization_id');
+const callbackUrl='https://jonichanstore.github.io/research-learning-auth-poc/oauth/consent/';
+const pendingKey='rla-sandbox-google-pending-v1';
+const storageKey='rla-sandbox-auth-v1';
+const verifierKey=storageKey+'-code-verifier';
+const memory=new Map();
+const authStorage={
+  getItem:k=>k===verifierKey?sessionStorage.getItem(k):(memory.get(k)??null),
+  setItem:(k,v)=>{if(k===verifierKey)sessionStorage.setItem(k,v);else memory.set(k,v)},
+  removeItem:k=>{if(k===verifierKey)sessionStorage.removeItem(k);else memory.delete(k)}
+};
+function clearPending(){sessionStorage.removeItem(pendingKey);sessionStorage.removeItem(verifierKey);}
+function cleanUrl(){const u=new URL(callbackUrl);if(authorizationId)u.searchParams.set('authorization_id',authorizationId);history.replaceState(null,'',u.href);}
+
 let client=null,details=null,priorRedirect=null,working=false;
 function safeRedirect(value,registered=false){const u=new URL(value);if(u.origin!=='https://chatgpt.com'||u.username||u.password||u.hash||!/^\/connector\/oauth\/[A-Za-z0-9_-]{1,128}$/.test(u.pathname)||(registered&&u.search))throw new Error('unsafe redirect');return u.href;}
-function reset(){show('emailForm',true);show('consent',false);show('logout',false);el('password').value='';details=null;priorRedirect=null;}
+function reset(){show('googleLogin',true);show('emailForm',true);show('consent',false);show('logout',false);el('password').value='';details=null;priorRedirect=null;}
 async function action(fn){if(working)return;working=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);try{await fn()}catch{message('Permintaan tidak berhasil. Coba lagi atau hubungi pengelola sandbox.')}finally{working=false;document.querySelectorAll('button').forEach(b=>b.disabled=false)}}
 async function checkMember(){const {data,error}=await client.auth.getUser();if(error||!data.user||data.user.is_anonymous)return false;const res=await client.from('poc_memberships').select('active,access_expires_at').eq('user_id',data.user.id).maybeSingle();return !res.error&&!!res.data&&res.data.active===true&&Date.parse(res.data.access_expires_at)>Date.now();}
-async function afterLogin(){show('emailForm',false);show('logout',true);show('consent',false);
+async function afterLogin(){show('googleLogin',false);show('emailForm',false);show('logout',true);show('consent',false);
 if(!await checkMember()){message('Login berhasil, tetapi keanggotaan pengujian belum aktif. Hubungi pengelola.');return;}
 if(!authorizationId){message('Login dan keanggotaan aktif. Untuk melanjutkan OAuth, mulai koneksi dari aplikasi klien.');return;}
 const {data,error}=await client.auth.oauth.getAuthorizationDetails(authorizationId);if(error||!data){message('Permintaan OAuth tidak valid atau sudah kedaluwarsa. Mulai ulang dari aplikasi klien.');return;}
 if(!('authorization_id' in data)){priorRedirect=safeRedirect(data.redirect_url);el('client').textContent='Aplikasi yang sebelumnya diizinkan';el('redirect').textContent=new URL(priorRedirect).origin;el('scope').textContent='Persetujuan sebelumnya';el('approve').textContent='Lanjutkan';show('deny',false);}else{safeRedirect(data.redirect_uri,true);details=data;el('client').textContent=data.client?.name||'Aplikasi OAuth';el('redirect').textContent=data.redirect_uri||'Tidak tersedia';el('scope').textContent=data.scope||'Tidak tersedia';el('approve').textContent='Izinkan';show('deny',true);}message('Keanggotaan aktif. Periksa persetujuan sebelum melanjutkan.');show('consent',true);}
-try{if(!window.supabase?.createClient)throw new Error('SDK unavailable');client=window.supabase.createClient('https://ingswfeozofpbtzujaci.supabase.co',"sb_publishable_1m9CNWa3rI1619z58PZ-6g_sOudhWu4",{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});reset();message(authorizationId?'Masuk dengan akun uji untuk melanjutkan permintaan OAuth.':'Halaman pengujian login siap. Belum ada permintaan OAuth aktif.');}
+try{if(!window.supabase?.createClient)throw new Error('SDK unavailable');client=window.supabase.createClient('https://ingswfeozofpbtzujaci.supabase.co',"sb_publishable_1m9CNWa3rI1619z58PZ-6g_sOudhWu4",{auth:{flowType:'pkce',persistSession:true,storage:authStorage,storageKey,autoRefreshToken:false,detectSessionInUrl:false}});reset();message(authorizationId?'Masuk dengan akun uji untuk melanjutkan permintaan OAuth.':'Halaman pengujian login siap. Belum ada permintaan OAuth aktif.');}
 catch{message('SDK autentikasi tidak dapat dimuat. Muat ulang halaman.');}
+el('googleLogin').onclick=()=>action(async()=>{
+  clearPending();
+  sessionStorage.setItem(pendingKey,JSON.stringify({authorizationId,createdAt:Date.now()}));
+  const {data,error}=await client.auth.signInWithOAuth({provider:'google',options:{redirectTo:callbackUrl,scopes:'openid email profile',skipBrowserRedirect:true}});
+  if(error||!data?.url){clearPending();message('Google login belum tersedia atau tidak berhasil. Hubungi pengelola.');return;}
+  const u=new URL(data.url);
+  if(u.origin!=='https://ingswfeozofpbtzujaci.supabase.co'||u.pathname!=='/auth/v1/authorize'||u.username||u.password||u.hash){clearPending();throw new Error('invalid Google auth start');}
+  location.assign(u.href);
+});
+async function resumeGoogle(){
+  if(!client)return;
+  const code=incoming.searchParams.get('code');
+  if(!code&&!incoming.searchParams.has('error')&&!incoming.searchParams.has('error_code')){clearPending();return;}
+  let pending=null;
+  try{pending=JSON.parse(sessionStorage.getItem(pendingKey)||'null')}catch{}
+  const age=Date.now()-(pending?.createdAt??0);
+  if(pending&&age>=0&&age<=20*60*1000&&(pending.authorizationId===null||typeof pending.authorizationId==='string')){
+    authorizationId=pending.authorizationId;
+  }else{
+    clearPending();cleanUrl();message('Sesi login Google tidak ditemukan atau kedaluwarsa. Mulai ulang koneksi dari ChatGPT.');return;
+  }
+  sessionStorage.removeItem(pendingKey);
+  cleanUrl();
+  if(!code||incoming.searchParams.has('error')||incoming.searchParams.has('error_code')){clearPending();message('Login Google dibatalkan atau tidak berhasil. Silakan ulangi.');return;}
+  show('emailForm',false);show('googleLogin',false);message('Memverifikasi login Google…');
+  try{
+    const {data,error}=await client.auth.exchangeCodeForSession(code);
+    if(error||!data?.session)throw new Error('Google exchange failed');
+    clearPending();await afterLogin();
+  }catch{clearPending();reset();message('Login Google tidak berhasil. Mulai ulang koneksi atau hubungi pengelola.');}
+}
+void action(resumeGoogle);
+
 el('emailForm').addEventListener('submit',e=>{e.preventDefault();action(async()=>{const email=el('email').value.trim();const password=el('password').value;el('password').value='';const {data,error}=await client.auth.signInWithPassword({email,password});if(error||!data?.session){message('Login tidak berhasil. Periksa email dan password akun uji.');return;}await afterLogin();})});
 el('logout').onclick=()=>action(async()=>{await client.auth.signOut({scope:'local'});reset();message('Anda telah keluar.');});
 el('approve').onclick=()=>action(async()=>{if(!await checkMember()){show('consent',false);message('Keanggotaan tidak aktif. Akses ditolak.');return;}if(priorRedirect){location.replace(priorRedirect);return;}if(!details)return;const {data,error}=await client.auth.oauth.approveAuthorization(authorizationId,{skipBrowserRedirect:true});if(error||!data?.redirect_url)throw new Error('approval failed');location.replace(safeRedirect(data.redirect_url));});
