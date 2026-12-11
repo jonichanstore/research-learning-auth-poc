@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'unsafe-inline'; connect-src https://ingswfeozofpbtzujaci.supabase.co; base-uri 'none'; form-action 'none'; img-src 'self'">
+<title>Research Learning Assistant | Sandbox</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f5;color:#182d29;font:16px/1.55 system-ui,sans-serif;min-height:100vh;display:grid;place-items:center;padding:24px}main{width:min(100%,480px);background:white;border:1px solid #dce5e1;border-radius:20px;padding:28px;box-shadow:0 12px 48px #18332a0b}h1{font-size:27px;line-height:1.2;margin:12px 0}h2{font-size:19px}p{margin:10px 0;color:#465c55}small{color:#50635c}label{display:block;font-weight:600;margin:16px 0 6px}input{width:100%;padding:12px;border:1px solid #aebdb7;border-radius:9px;font:inherit}button{border:1px solid #0d6756;border-radius:9px;background:#0d6756;color:white;font:inherit;font-weight:600;padding:12px 16px;cursor:pointer;width:100%;margin-top:12px}button.secondary{background:white;color:#0d6756}button:disabled{opacity:.5;cursor:wait}button:focus-visible,input:focus-visible{outline:3px solid #54aa91;outline-offset:2px}[hidden]{display:none!important}.tag{font-size:12px;letter-spacing:.1em;font-weight:700;color:#0d6756}.status{border-radius:10px;background:#edf5f2;padding:12px;margin:16px 0;overflow-wrap:anywhere}.status:empty{display:none}dl{background:#f6f8f7;padding:12px;border-radius:10px}dt{font-weight:700}dd{margin:0 0 10px;overflow-wrap:anywhere}footer{margin-top:22px;border-top:1px solid #e0e7e3;padding-top:12px;font-size:13px;color:#50635c}
+</style></head><body><main>
+<div class="tag">RESEARCH CLASS / SANDBOX</div><h1>Research Learning Assistant</h1><p>Masuk dengan email pengujian yang telah didaftarkan oleh pengelola.</p>
+<div id="status" class="status" role="status" aria-live="polite">Memuat konfigurasi…</div>
+<form id="emailForm" hidden><label for="email">Email</label><input id="email" type="email" required autocomplete="email" maxlength="254"><button type="submit">Kirim kode OTP</button></form>
+<form id="otpForm" hidden><label for="otp">Kode OTP dari email</label><input id="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}" maxlength="10" required><button type="submit">Verifikasi kode</button><button type="button" id="change" class="secondary">Ganti email / kirim ulang</button></form>
+<section id="consent" hidden><h2>Persetujuan akses</h2><p>Periksa aplikasi dan tujuan sebelum melanjutkan.</p><dl><dt>Aplikasi</dt><dd id="client"></dd><dt>Alamat pengalihan</dt><dd id="redirect"></dd><dt>Scope diminta</dt><dd id="scope"></dd></dl><button id="approve">Izinkan</button><button id="deny" class="secondary">Tolak</button></section>
+<button id="logout" hidden class="secondary">Keluar</button>
+<footer>Prototype autentikasi. Data pembelajaran masih dummy. Jangan masukkan password ChatGPT, Google, atau data penelitian pribadi. OTP hanya diproses oleh Supabase Auth.</footer>
+<noscript>JavaScript diperlukan untuk login.</noscript>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.js"></script>
+<script>
+'use strict';
+const el=id=>document.getElementById(id);
+const message=t=>{el('status').textContent=t};
+const show=(id,value)=>{el(id).hidden=!value};
+const authorizationId=new URLSearchParams(location.search).get('authorization_id');
+let email='',client=null,details=null,priorRedirect=null,working=false;
+function safeRedirect(value){const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password)throw new Error('unsafe redirect');return u.href;}
+function reset(){show('emailForm',true);show('otpForm',false);show('consent',false);show('logout',false);el('otp').value='';details=null;priorRedirect=null;}
+async function action(fn){if(working)return;working=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);try{await fn()}catch{message('Permintaan tidak berhasil. Coba lagi atau hubungi pengelola sandbox.')}finally{working=false;document.querySelectorAll('button').forEach(b=>b.disabled=false)}}
+async function checkMember(){const {data,error}=await client.auth.getUser();if(error||!data.user||data.user.is_anonymous)return false;const res=await client.from('poc_memberships').select('active,access_expires_at').eq('user_id',data.user.id).maybeSingle();return !res.error&&!!res.data&&res.data.active===true&&Date.parse(res.data.access_expires_at)>Date.now();}
+async function afterLogin(){show('emailForm',false);show('otpForm',false);show('logout',true);show('consent',false);
+if(!await checkMember()){message('Email berhasil diverifikasi, tetapi keanggotaan pengujian belum aktif. Hubungi pengelola.');return;}
+if(!authorizationId){message('Login dan keanggotaan aktif. Untuk melanjutkan OAuth, mulai koneksi dari aplikasi klien.');return;}
+const {data,error}=await client.auth.oauth.getAuthorizationDetails(authorizationId);if(error||!data){message('Permintaan OAuth tidak valid atau sudah kedaluwarsa. Mulai ulang dari aplikasi klien.');return;}
+if(!('authorization_id' in data)){priorRedirect=safeRedirect(data.redirect_url);el('client').textContent='Aplikasi yang sebelumnya diizinkan';el('redirect').textContent=new URL(priorRedirect).origin;el('scope').textContent='Persetujuan sebelumnya';el('approve').textContent='Lanjutkan';show('deny',false);}else{details=data;el('client').textContent=data.client?.name||'Aplikasi OAuth';el('redirect').textContent=data.redirect_uri||'Tidak tersedia';el('scope').textContent=data.scope||'Tidak tersedia';el('approve').textContent='Izinkan';show('deny',true);}message('Keanggotaan aktif. Periksa persetujuan sebelum melanjutkan.');show('consent',true);}
+try{if(!window.supabase?.createClient)throw new Error('SDK unavailable');client=window.supabase.createClient('https://ingswfeozofpbtzujaci.supabase.co',"sb_publishable_1m9CNWa3rI1619z58PZ-6g_sOudhWu4",{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});reset();message(authorizationId?'Verifikasi email untuk melanjutkan permintaan OAuth.':'Halaman pengujian login siap. Belum ada permintaan OAuth aktif.');}
+catch{message('SDK autentikasi tidak dapat dimuat. Muat ulang halaman.');}
+el('emailForm').addEventListener('submit',e=>{e.preventDefault();action(async()=>{email=el('email').value.trim();const {error}=await client.auth.signInWithOtp({email,options:{shouldCreateUser:false}});if(error){message('Kode tidak dapat dikirim. Pastikan akun uji sudah dibuat dan email diizinkan.');return;}show('emailForm',false);show('otpForm',true);message('Periksa email Anda dan masukkan kode OTP.');el('otp').focus();})});
+el('otpForm').addEventListener('submit',e=>{e.preventDefault();action(async()=>{const {error}=await client.auth.verifyOtp({email,token:el('otp').value.trim(),type:'email'});el('otp').value='';if(error){message('Kode tidak valid atau sudah kedaluwarsa.');return;}await afterLogin();})});
+el('change').onclick=()=>{reset();message('Masukkan email kembali. Tunggu batas pengiriman OTP sebelum meminta kode baru.')};
+el('logout').onclick=()=>action(async()=>{await client.auth.signOut({scope:'local'});reset();message('Anda telah keluar.');});
+el('approve').onclick=()=>action(async()=>{if(!await checkMember()){show('consent',false);message('Keanggotaan tidak aktif. Akses ditolak.');return;}if(priorRedirect){location.replace(priorRedirect);return;}if(!details)return;const {data,error}=await client.auth.oauth.approveAuthorization(authorizationId,{skipBrowserRedirect:true});if(error||!data?.redirect_url)throw new Error('approval failed');location.replace(safeRedirect(data.redirect_url));});
+el('deny').onclick=()=>action(async()=>{if(!details)return;const {data,error}=await client.auth.oauth.denyAuthorization(authorizationId,{skipBrowserRedirect:true});if(error||!data?.redirect_url)throw new Error('denial failed');location.replace(safeRedirect(data.redirect_url));});
+</script></body></html>
